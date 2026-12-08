@@ -10,6 +10,7 @@ import httpx
 from pydantic import BaseModel, Field, SecretStr, TypeAdapter
 
 from ..models import *
+from ..utils.form_data import serialize_form, serialize_multipart
 from ..utils.retry import RetryFactory
 
 {% set _base_url = servers[0].url if servers|length > 0 else "/" %}

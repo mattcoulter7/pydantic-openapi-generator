@@ -167,6 +167,8 @@ def write_data(data: ConversionResult, output: Union[str, Path], formatter: Form
     utils_path.mkdir(parents=True, exist_ok=True)
     retry_source = files("pydantic_openapi_generator.config").joinpath("retry.py").read_text()
     write_code(utils_path / "retry.py", retry_source, formatter)
+    form_source = files("pydantic_openapi_generator").joinpath("form_data.py").read_text()
+    write_code(utils_path / "form_data.py", form_source, formatter)
     write_code(utils_path / "__init__.py", "from .retry import RetryFactory\n", formatter)
 
     # ----------------------------
