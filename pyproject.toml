@@ -1,6 +1,6 @@
 [project]
 name = "pydantic-openapi-generator"
-version = "2.11.2"
+version = "2.12.0"
 description = "Openapi Python Generator"
 authors = [
     { name = "Marco Müllner", email = "muellnermarco@gmail.com" },

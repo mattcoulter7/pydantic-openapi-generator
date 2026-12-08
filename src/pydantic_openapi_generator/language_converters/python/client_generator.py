@@ -249,7 +249,52 @@ def _json_body_expression(media_type_schema: Any) -> str:
     raise Exception(f"Unsupported schema type for request body: {type(media_type_schema)}")  # pragma: no cover
 
 
-def generate_request_body(operation: Operation) -> Union[RequestBodyDefinition, None]:
+def _resolve_form_schema(schema: Any, openapi: Any) -> Any:
+    seen = set()
+    while is_reference_type(schema) and openapi is not None:
+        ref = schema.ref
+        if ref in seen or not ref.startswith("#/components/schemas/"):
+            break
+        seen.add(ref)
+        schemas = getattr(getattr(openapi, "components", None), "schemas", None) or {}
+        schema = schemas.get(ref.split("/")[-1], schema)
+    return schema
+
+
+def _form_properties(schema: Any, openapi: Any, seen: Optional[set] = None) -> Dict[str, Any]:
+    schema = _resolve_form_schema(schema, openapi)
+    seen = set() if seen is None else seen
+    if id(schema) in seen:
+        return {}
+    seen.add(id(schema))
+    properties: Dict[str, Any] = {}
+    for parent in getattr(schema, "allOf", None) or []:
+        properties.update(_form_properties(parent, openapi, seen))
+    properties.update(getattr(schema, "properties", None) or {})
+    return properties
+
+
+def _form_encodings(media_type: Any, openapi: Any) -> Dict[str, Dict[str, Any]]:
+    encodings: Dict[str, Dict[str, Any]] = {}
+    schema = getattr(media_type, "media_type_schema", None)
+    for name, prop in _form_properties(schema, openapi).items():
+        prop = _resolve_form_schema(prop, openapi)
+        if getattr(prop, "type", None) == "array":
+            prop = _resolve_form_schema(getattr(prop, "items", None), openapi)
+        if _is_binary_schema(prop):
+            encodings[name] = {"binary": True}
+    for name, encoding in (getattr(media_type, "encoding", None) or {}).items():
+        options = encodings.setdefault(name, {})
+        if encoding.contentType is not None:
+            options["content_type"] = encoding.contentType
+        if encoding.style is not None:
+            options["style"] = encoding.style
+        if encoding.explode is not None:
+            options["explode"] = encoding.explode
+    return encodings
+
+
+def generate_request_body(operation: Operation, openapi: Any = None) -> Union[RequestBodyDefinition, None]:
     if operation.requestBody is None:
         return None
 
@@ -291,10 +336,18 @@ def generate_request_body(operation: Operation) -> Union[RequestBodyDefinition, 
         )
 
     if content_type == "multipart/form-data":
-        return RequestBodyDefinition(content_type=None, encoding="multipart", expression="data")
+        return RequestBodyDefinition(
+            content_type=None,
+            encoding="multipart",
+            expression=f"serialize_multipart(data, {_form_encodings(media_type, openapi)!r})",
+        )
 
     if content_type == "application/x-www-form-urlencoded":
-        return RequestBodyDefinition(content_type=content_type, encoding="form", expression="data")
+        return RequestBodyDefinition(
+            content_type=content_type,
+            encoding="form",
+            expression=f"serialize_form(data, {_form_encodings(media_type, openapi)!r})",
+        )
 
     if content_type == "application/octet-stream":
         return RequestBodyDefinition(content_type=content_type, encoding="binary", expression="data")
@@ -347,10 +400,10 @@ def _body_signature_param(operation: Operation) -> Optional[str]:
     rb_content = getattr(operation.requestBody, "content", None)
     operation_request_body_types = [
         "application/json",
-        "text/plain",
         "multipart/form-data",
         "application/x-www-form-urlencoded",
         "application/octet-stream",
+        "text/plain",
     ]
     if not isinstance(rb_content, dict):
         return None
@@ -361,6 +414,10 @@ def _body_signature_param(operation: Operation) -> Optional[str]:
     if content is None or not hasattr(content, "media_type_schema"):
         return None
     mts = getattr(content, "media_type_schema", None)
+    if content_type in {"multipart/form-data", "application/x-www-form-urlencoded"}:
+        if is_reference_type(mts):
+            return f"data: Union[{common.normalize_symbol(mts.ref.split('/')[-1])}, Dict[str, Any]]"
+        return "data: Dict[str, Any]"
     if isinstance(mts, (Reference, Reference30, Reference31)):
         return f"data : {mts.ref.split('/')[-1]}"  # type: ignore
     if isinstance(mts, (Schema, Schema30, Schema31)):
@@ -880,6 +937,12 @@ def generate_clients(
         http_operation: str,
         async_type: bool,
     ) -> ServiceOperation:
+        if is_reference_type(op.requestBody) and op.requestBody.ref.startswith("#/components/requestBodies/"):
+            request_bodies = getattr(getattr(openapi, "components", None), "requestBodies", None) or {}
+            request_body = request_bodies.get(op.requestBody.ref.split("/")[-1])
+            if request_body is None or is_reference_type(request_body):
+                raise ValueError(f"Cannot resolve request body {op.requestBody.ref!r}")
+            op = op.model_copy(update={"requestBody": request_body})
         path_level_params = []
         if hasattr(path_obj, "parameters") and path_obj.parameters is not None:
             path_level_params = [p for p in path_obj.parameters if p is not None]
@@ -895,7 +958,7 @@ def generate_clients(
                         op.parameters = []  # type: ignore
                     op.parameters.append(p)  # type: ignore
 
-        request_body = generate_request_body(op)
+        request_body = generate_request_body(op, openapi)
         body_param = None if request_body is None else request_body.expression
         path_params = generate_operation_parameters(op, generator_config, "path")
         query_params = generate_operation_parameters(op, generator_config, "query")

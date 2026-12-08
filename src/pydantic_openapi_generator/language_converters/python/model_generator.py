@@ -879,6 +879,10 @@ def type_converter(  # noqa: C901
 
         converted_type = pre_type + converted_type + post_type
         import_types = list(itertools.chain(*[i.import_types for i in conversions if i.import_types is not None]))
+    elif schema.schema_format == "binary" and "string" in (
+        schema.type if isinstance(schema.type, list) else [schema.type]
+    ):
+        converted_type = pre_type + "bytes" + post_type
     # We only want to auto convert to datetime if orjson is used throughout the code, otherwise we can not
     # serialize it to JSON.
     elif (schema.type == "string" or str(schema.type) == "DataType.STRING") and (

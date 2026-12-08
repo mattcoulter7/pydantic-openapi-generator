@@ -103,6 +103,29 @@ client = AsyncClient.model_validate_json('{"timeout": 30.0, "retry": {"total": 3
 `RetryFactory.get_retry()` constructs the `httpx-retries` policy, and
 `get_transport()` constructs its transport. Set `retry` to `null` to disable retries.
 
+### Form request bodies
+
+Generated sync and async HTTPX clients support `multipart/form-data` and
+`application/x-www-form-urlencoded` bodies. Pass a generated request model or a
+mapping through `data`. Binary schema fields use `bytes` in generated models.
+
+For multipart uploads, mappings also accept binary file handles and HTTPX file
+tuples when a filename, MIME type, or per-part headers are needed:
+
+```python
+await client.uploadDocument(
+    data={
+        "file": ("letter.pdf", pdf_bytes, "application/pdf"),
+        "requestMetadata": metadata_model,
+    }
+)
+```
+
+The generator honors each property's `encoding.contentType`, serializes object
+parts as JSON, repeats array parts, preserves wire names, and omits model fields
+whose value is `None`. HTTPX creates the multipart boundary. URL-encoded forms support repeated
+arrays and object fields, plus `encoding.style` and `encoding.explode`.
+
 ### Polymorphic models
 
 For Pydantic v2, an object schema with a discriminator and `allOf` descendants
